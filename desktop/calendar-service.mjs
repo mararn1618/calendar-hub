@@ -90,6 +90,7 @@ function publicItem(item, source) {
   return {
     id: item.id, sourceId: source.id, title: item.title, start: item.start, end: item.end,
     ...(item.visibilityId && { visibilityId: item.visibilityId }),
+    ...(item.details && { details: item.details }),
     allDay: item.allDay, completed: Boolean(item.completed), version: item.version,
     recurring: Boolean(item.recurring), hasAttendees: Boolean(item.hasAttendees),
     canEdit: Boolean(source.writable && !source.readOnly && item.canEdit),

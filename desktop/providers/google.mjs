@@ -84,6 +84,20 @@ function windowFor(start, end, localZone, calendarZone) {
   return { from, until, firstDay, lastDay, timeMin, timeMax };
 }
 
+function eventDetails(raw) {
+  const location = typeof raw.location === 'string' && raw.location.trim();
+  const notes = typeof raw.description === 'string' && raw.description.trim();
+  const addresses = [raw.hangoutLink];
+  const entryPoints = raw.conferenceData?.entryPoints;
+  if (Array.isArray(entryPoints)) {
+    for (const entry of entryPoints) {
+      if (entry?.entryPointType === 'video') addresses.push(entry.uri);
+    }
+  }
+  const links = [...new Set(addresses.filter(value => typeof value === 'string' && value.trim()))];
+  if (location || notes || links.length) return { ...(location && { location }), ...(notes && { notes }), ...(links.length && { links }) };
+}
+
 function eventItem(raw, source, zone, role) {
   identifier(raw.id);
   const allDay = raw.start?.date != null;
@@ -99,15 +113,17 @@ function eventItem(raw, source, zone, role) {
   const series = Array.isArray(raw.recurrence);
   const recurring = Boolean(raw.recurringEventId || series);
   const privateEvent = raw.visibility === 'private' || raw.visibility === 'confidential';
+  const canReadDetails = role !== 'freeBusyReader' && !(role === 'writerWithoutPrivateAccess' && privateEvent);
   const writable = source.writable === true && (!role || writeRoles.has(role)) && !raw.locked && !series &&
-    (!raw.eventType || raw.eventType === 'default') && raw.recurringEventId !== raw.id && hasVersion(raw.etag) &&
-    !(role === 'writerWithoutPrivateAccess' && privateEvent);
+    (!raw.eventType || raw.eventType === 'default') && raw.recurringEventId !== raw.id && hasVersion(raw.etag) && canReadDetails;
+  const details = canReadDetails && eventDetails(raw);
   return {
     id: raw.id, providerCalendarId: source.id,
     title: raw.summary || (privateEvent || role === 'freeBusyReader' ? 'Busy' : '(Untitled event)'),
     start, end, allDay, completed: false, canComplete: false,
     canEdit: writable && (organizer || (guest && raw.guestsCanModify === true)),
     canDelete: writable && organizer, recurring, hasAttendees, version: hasVersion(raw.etag) ? raw.etag : null,
+    ...(details && { details }),
   };
 }
 

@@ -6,6 +6,7 @@ import { listCount, tickTickSections } from './ticktick-lists.js';
 import { appearanceSettings } from './appearance.js';
 import { macCalendarAccess, retryTimeLabel, syncIssues } from './sync-issues.js';
 import { calendarAction } from './calendar-client.js';
+import { appointmentDetails } from './appointment-details.js';
 
 const dateFormat = { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' };
 const asISO = value => new Date(value).toISOString();
@@ -757,6 +758,16 @@ export function createPanels(actions) {
     (token || clientId || connectionName).focus();
   }
 
+  function appendAppointmentDetails(item, source) {
+    if (source?.itemKind !== 'event' || !item?.details) return;
+    const owner = body;
+    const details = appointmentDetails(item.details, async url => {
+      try { await calendarAction('openEventLink', { url }); }
+      catch { if (dialog.open && body === owner) warning('Could not open the link.'); }
+    });
+    if (details) owner.append(details);
+  }
+
   function edit(item, defaults = {}) {
     const source = item && sourceOf(item);
     if (item && !source) return;
@@ -776,6 +787,7 @@ export function createPanels(actions) {
     }
     if (!allowed) {
       body.append(element('strong', 'details-title', item.title), element('p', 'detail-dates', spanDescription(item)), calendarContext(source));
+      appendAppointmentDetails(item, source);
       const reason = source.itemKind === 'task' && item.recurring ? 'Open this recurring task in ' + brandName(source.provider) + ' to change its schedule or completion.' :
         item.completed ? 'This task is complete.' : 'This item is read-only in Calendar Hub.';
       body.append(element('p', 'inline-note', reason));
@@ -949,6 +961,7 @@ export function createPanels(actions) {
         save(item, data);
       } catch (error) { warning(errorText(error)); }
     });
+    appendAppointmentDetails(item, source);
     body.append(form);
     if (item && (item.recurring || item.hasAttendees)) {
       const descriptions = [item.recurring ? 'This is one occurrence of a recurring event.' : '', item.hasAttendees ? brandName(source.provider) + ' sends updates to the guests on this event.' : ''];

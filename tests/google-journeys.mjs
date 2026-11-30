@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
+import { until } from './desktop-driver.mjs';
 
 const studio = 'studio@example.test';
 const bmw = 'bmw-copy';
+const meet = 'https://meet.google.com/abc-defg-hij';
+const teams = 'https://teams.microsoft.com/l/meetup-join/fixture?context=test';
+const outlookLink = 'https://eur.safelinks.protection.outlook.com/?url=' + encodeURIComponent(teams);
+const agenda = 'https://example.test/agenda?lang=en&format=slides';
+const directions = 'https://example.test/entrance';
 
 function at(day, hour, minute = 0) {
   const date = new Date(day + 'T00:00:00');
@@ -37,6 +43,46 @@ async function menuFor(page, id) {
   const menu = page.getByRole('menu', { name: 'Item actions' });
   await menu.waitFor();
   return menu;
+}
+
+export async function verifyGoogleAppointmentDetails({ page, provider, refresh, screenshot }) {
+  const external = provider.events.get(studio).get('studioevent');
+  Object.assign(external, {
+    etag: '"201"', location: 'Room A (' + directions + ').', hangoutLink: meet,
+    description: '<p>Bring the mockups.</p><p><a href="' + outlookLink + '">Join from Outlook</a></p>' +
+      '<p>' + teams + '</p><p><a href="' + agenda.replace('&', '&amp;') + '">Read the agenda</a></p>' +
+      '<p><a href="file:///fixture">Attachment</a><img src="https://example.test/image.png"></p>' +
+      '<p>Review the decisions before the meeting.</p>',
+  });
+  await refresh(page);
+  await block(page, 'studioevent').click();
+  const editor = page.getByRole('dialog', { name: 'Edit event' });
+  const appointment = editor.getByRole('region', { name: 'Appointment details' });
+  const joinTeams = appointment.getByRole('link', { name: 'Join Teams meeting', exact: true });
+  const joinMeet = appointment.getByRole('link', { name: 'Join Google Meet', exact: true });
+  assert.equal(await joinTeams.getAttribute('href'), outlookLink);
+  assert.equal(await joinMeet.getAttribute('href'), meet);
+  assert.equal(await appointment.getByRole('link', { name: directions, exact: true }).getAttribute('href'), directions);
+  assert.equal(await appointment.getByText('Bring the mockups.', { exact: true }).isVisible(), false);
+  for (const [link, url] of [[joinTeams, outlookLink], [joinMeet, meet]]) {
+    await link.click();
+    await until(() => provider.controls.openedLinks.includes(url), 'The meeting link did not reach the browser.');
+    assert.equal(await editor.isVisible(), true);
+  }
+  await appointment.getByText('Show more', { exact: true }).click();
+  await appointment.getByText('Bring the mockups.', { exact: true }).waitFor();
+  const agendaLink = appointment.getByRole('link', { name: 'Read the agenda', exact: true });
+  await agendaLink.click();
+  await until(() => provider.controls.openedLinks.includes(agenda), 'The notes link did not reach the browser.');
+  await appointment.getByText('Attachment', { exact: true }).waitFor();
+  assert.equal(await appointment.getByRole('link', { name: 'Attachment' }).count(), 0);
+  assert.equal(await appointment.locator('img').count(), 0);
+  const refused = await page.evaluate(() => window.calendar.invoke('openEventLink', { url: 'file:///fixture' }));
+  assert.equal(refused.ok, false);
+  await screenshot(page, 'google-appointment-details');
+  await appointment.getByText('Show less', { exact: true }).click();
+  assert.equal(await appointment.getByText('Bring the mockups.', { exact: true }).isVisible(), false);
+  await editor.getByRole('button', { name: 'Close', exact: true }).click();
 }
 
 export async function verifyGoogleJourneys({ page, provider, dragTo, restart, refresh, screenshot }) {

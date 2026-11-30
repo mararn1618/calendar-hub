@@ -15,7 +15,9 @@ export async function verifyExchangeAllDayHiding({ temporary, evidence }) {
   const provider = await startProviderServer({ macCalendar: mac });
   const { day } = provider;
   const next = addDays(day, 3), end = addDays(day, 4);
-  const series = { title: 'Office days', allDay: true, recurring: true, version: '1' };
+  const meeting = 'https://teams.live.com/meet/123456789';
+  const series = { title: 'Office days', allDay: true, recurring: true, version: '1',
+    details: { location: 'Room B', notes: 'Bring your badge.', links: [meeting] } };
   const entry = { ...series, id: 'series|' + day, visibilityId: 'uid:c2VyaWVz|' + day, start: day, end: next, providerCalendarId: work.id };
   const later = { ...entry, id: 'series|' + next, visibilityId: 'uid:c2VyaWVz|' + next, start: next, end };
   mac.events.set('work-first', entry);
@@ -119,6 +121,16 @@ export async function verifyExchangeAllDayHiding({ temporary, evidence }) {
     await restore();
     assert.deepEqual(requestCounts(), beforeRestore, 'Restoring after restart should use the saved entries.');
     await driver.screenshot(page, 'exchange-all-day-restored-offline');
+    await selected().first().click();
+    const details = page.getByRole('dialog', { name: 'Item details' });
+    await details.getByText('Room B', { exact: true }).waitFor();
+    await details.getByText('Bring your badge.', { exact: true }).waitFor();
+    const join = details.getByRole('link', { name: 'Join Teams meeting', exact: true });
+    await join.press('Enter');
+    await until(() => provider.controls.openedLinks.includes(meeting), 'The cached Teams link did not reach the browser.');
+    await driver.screenshot(page, 'exchange-appointment-details-offline');
+    await details.getByRole('button', { name: 'Done' }).click();
+    assert.deepEqual(requestCounts(), beforeRestore, 'Reading appointment details should use the saved entries.');
     assert.deepEqual(mac.events, originals);
     assert.equal(mac.calls.filter(call => ['create', 'update', 'remove'].includes(call.action)).length, 0);
     const writes = provider.controls.requests.filter(call => call.method !== 'GET' && !(call.method === 'POST' && call.path === 'task/undone'));

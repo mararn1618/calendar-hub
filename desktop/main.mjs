@@ -8,6 +8,7 @@ import { Profile } from './profile.mjs';
 import { createDesktopRegistry } from './providers/integrations.mjs';
 import { createMacCalendar } from './providers/mac.mjs';
 import { createMacNotificationCenter } from './mac-notifications.mjs';
+import { webUrl } from '../ui/web-url.js';
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const index = path.join(directory, '../ui/index.html');
@@ -122,7 +123,7 @@ if (!app.requestSingleInstanceLock()) {
       refreshNotifications();
     }
     for (const action of ['state', 'setAppearance', 'connect', 'renameConnection', 'macAccountCalendars', 'macGoogleCalendars', 'openInternetAccounts',
-      'openCalendarPrivacy', 'requestCalendarAccess', 'disconnect', 'setSource',
+      'openCalendarPrivacy', 'openEventLink', 'requestCalendarAccess', 'disconnect', 'setSource',
       'configureTickTick', 'setTickTickCalendarVisible', 'setTickTickSyncInterval', 'setCalendarColor', 'setCalendarNotifications', 'save', 'complete', 'remove', 'hide', 'restore', 'acknowledge']) {
       ipcMain.handle('calendar:' + action, async (event, input) => {
         if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame
@@ -131,6 +132,20 @@ if (!app.requestSingleInstanceLock()) {
           if (action === 'setAppearance') {
             if (!['light', 'dark'].includes(input?.theme)) throw new Error('Choose Light or Dark.');
             nativeTheme.themeSource = input.theme;
+            return { ok: true };
+          }
+          if (action === 'openEventLink') {
+            const url = webUrl(input?.url);
+            if (!url) throw new Error('Choose a web link.');
+            if (testOrigin) {
+              const response = await fetch(testOrigin + '/open-event-link', {
+                method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
+                headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: url.href })
+              });
+              if (!response.ok) throw new Error('The test browser could not record the link.');
+            } else {
+              await shell.openExternal(url.href);
+            }
             return { ok: true };
           }
           if (action === 'openInternetAccounts') {

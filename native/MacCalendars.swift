@@ -202,6 +202,11 @@ struct NativeCalendars {
             "recurring": rights.recurring, "hasAttendees": rights.guests, "canEdit": rights.writable, "canDelete": rights.writable,
             "canComplete": false, "completed": false
         ]
+        var details: CalendarRow = [:]
+        if let location = event.location, !location.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { details["location"] = location }
+        if let notes = event.notes, !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { details["notes"] = notes }
+        if let url = event.url?.absoluteString { details["links"] = [url] }
+        if !details.isEmpty { result["details"] = details }
         if route == .google, let external = event.calendarItemExternalIdentifier { result["externalId"] = external }
         if calendar.source?.sourceType == .exchange,
            let visibilityId = Self.exchangeVisibilityId(event.calendarItemExternalIdentifier, recurring: rights.recurring,

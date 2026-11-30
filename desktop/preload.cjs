@@ -1,7 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 const operations = ['state', 'setAppearance', 'connect', 'renameConnection', 'macAccountCalendars', 'macGoogleCalendars', 'openInternetAccounts',
-  'openCalendarPrivacy', 'requestCalendarAccess', 'disconnect', 'setSource',
+  'openCalendarPrivacy', 'openEventLink', 'requestCalendarAccess', 'disconnect', 'setSource',
   'configureTickTick', 'setTickTickCalendarVisible', 'setTickTickSyncInterval', 'setCalendarColor', 'setCalendarNotifications', 'save', 'complete', 'remove', 'hide', 'restore', 'acknowledge'];
 const calendar = {
   invoke(operation, input) {

@@ -60,8 +60,10 @@ struct MacCalendarTests {
 
         let store = EKEventStore()
         let event = EKEvent(eventStore: store)
+        event.calendar = EKCalendar(for: .event, eventStore: store)
         event.notes = "Original fixture notes"
         event.location = "Original fixture room"
+        event.url = URL(string: "https://teams.microsoft.com/meet/123")
         let timed = Draft(title: "Appointment", start: "2026-03-29T08:00:00.000Z", end: "2026-03-29T09:00:00.000Z", allDay: false)
         try dates.apply(timed, to: event, creating: true)
         try expect(event.timeZone?.identifier == "Europe/Berlin" && !event.isAllDay, "New timed appointment")
@@ -70,6 +72,11 @@ struct MacCalendarTests {
         try dates.apply(resized, to: event, creating: false)
         try expect(event.timeZone?.identifier == "America/New_York", "Resize retained the event time zone")
         try expect(event.notes == "Original fixture notes" && event.location == "Original fixture room", "Resize retained the notes and location")
+        let native = NativeCalendars(store: store, route: .mac, scope: CalendarScope(accountId: nil, googleCalendarIds: nil))
+        let details = try native.row(event)["details"] as? CalendarRow
+        try expect(details?["notes"] as? String == event.notes, "Event row contains the notes")
+        try expect(details?["location"] as? String == event.location, "Event row contains the location")
+        try expect(details?["links"] as? [String] == ["https://teams.microsoft.com/meet/123"], "Event row contains the meeting URL")
         try expect(dates.text(event.endDate, allDay: false) == resized.end, "New end instant")
         try dates.apply(spring, to: event, creating: false)
         try expect(event.isAllDay && dates.text(event.endDate, allDay: true) == spring.end, "Timed to all-day conversion")

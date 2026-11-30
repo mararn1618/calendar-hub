@@ -87,7 +87,7 @@ export async function startProviderServer({ multipleAccounts = false, macCalenda
   if (multipleAccounts) accounts.push(fixtureAccount(day, zone, 'second', true));
   const readLimits = new Map();
   const controls = {
-    unavailable: new Set(), noTickId: false, requests: [],
+    unavailable: new Set(), noTickId: false, requests: [], openedLinks: [],
     blockTickReads(retryAfterSeconds, account = 'first') {
       const limit = { retryAfterSeconds, retryAt: 0 };
       readLimits.set(account, limit);
@@ -115,6 +115,10 @@ export async function startProviderServer({ multipleAccounts = false, macCalenda
       response.end(body === undefined ? undefined : JSON.stringify(body));
     };
     try {
+      if (method === 'POST' && u.pathname === '/open-event-link') {
+        controls.openedLinks.push(JSON.parse(contents).url);
+        return json(200, {});
+      }
       if (method === 'POST' && u.pathname.startsWith('/notification-center/')) {
         return json(200, notifications.call(u.pathname, contents));
       }

@@ -10,7 +10,7 @@ import { startProviderServer } from './provider-server.mjs';
 import { verifyTickTickJourneys } from './ticktick-journeys.mjs';
 import { verifyTickTickRequestJourney } from './ticktick-request-journey.mjs';
 import { expandFolder, verifyTickTickCalendars } from './ticktick-calendars-e2e.mjs';
-import { verifyGoogleJourneys } from './google-journeys.mjs';
+import { verifyGoogleAppointmentDetails, verifyGoogleJourneys } from './google-journeys.mjs';
 import { verifyMacOnboarding } from './mac-onboarding-e2e.mjs';
 import { verifyBrowserAccounts } from './multi-account-journeys.mjs';
 import { verifyNotificationJourneys } from './notification-journeys.mjs';
@@ -223,6 +223,9 @@ async function verifyRemainingJourneys(page, helpers) {
   console.log('TickTick planning and uncertain recovery');
   page = await verifyTickTickJourneys({ ...helpers, page });
   report.passed.push('Original TickTick schedule, resize, cross-date move and completion', 'TickTick create uncertainty and restart');
+  console.log('Appointment details and meeting links');
+  await verifyGoogleAppointmentDetails({ ...helpers, page });
+  report.passed.push('Appointment notes and browser links for Teams and Google Meet');
   console.log('Google edits, local hiding, deletion and stale data');
   page = await verifyGoogleJourneys({ ...helpers, page });
   report.passed.push('Google edits, guest review, occurrence and conflict', 'Hide, restore, read-only source, confirmed deletion', 'Stale cache and independent source recovery');
@@ -236,7 +239,8 @@ async function verifyRemainingJourneys(page, helpers) {
   report.passed.push('Two Mac Google and two read-only Exchange accounts, scoped edits, independent reminders, rename, restart and disconnect');
   console.log('Hide and restore read-only Exchange all-day items');
   await verifyExchangeAllDayHiding({ temporary, evidence });
-  report.passed.push('Hide individual Exchange all-day items locally, keep them hidden during refresh and restart, and restore them from Hidden items');
+  report.passed.push('Hide individual Exchange all-day items locally, keep them hidden during refresh and restart, and restore them from Hidden items',
+    'Exchange appointment details and Teams link from the cache after restart');
   console.log('Mac Calendar access recovery and collapsible sidebar');
   await verifyMacUsability({ temporary, evidence });
   report.passed.push('Open Calendar Privacy Settings from a denied first connection and resume setup after granting access',

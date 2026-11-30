@@ -46,6 +46,8 @@ test('discovers writable and read-only calendars, including hidden and paged ent
 });
 
 test('reads every event page, filters cancellations, and uses a 23-hour local day', async () => {
+  const meet = 'https://meet.google.com/abc-defg-hij';
+  const backup = 'https://meet.google.com/uvw-xyza-bcd';
   const { google } = fixture(({ url }) => {
     assert.equal(url.pathname, '/calendar/v3/calendars/appointments%2Btest%40example.test/events');
     assert.equal(url.searchParams.get('timeMin'), '2026-03-28T23:00:00.000Z');
@@ -54,7 +56,11 @@ test('reads every event page, filters cancellations, and uses a 23-hour local da
     assert.equal(url.searchParams.get('singleEvents'), 'true');
     if (!url.searchParams.has('pageToken')) return Response.json({ items: [{ ...event, id: 'obsolete' }], nextPageToken: 'page' });
     return Response.json({ items: [
-      { ...event, start: { dateTime: '2026-03-29T03:30:00', timeZone: 'Europe/Berlin' }, description: 'private notes', conferenceData: { secret: '123' } },
+      { ...event, start: { dateTime: '2026-03-29T03:30:00', timeZone: 'Europe/Berlin' }, location: 'Room A',
+        description: '<p>Meeting notes</p>', hangoutLink: meet, conferenceData: { entryPoints: [
+          { entryPointType: 'video', uri: meet }, { entryPointType: 'video', uri: backup },
+          { entryPointType: 'phone', uri: 'tel:+10000000000', pin: '123' },
+        ] } },
       { ...event, id: 'holiday', start: { date: days[0] }, end: { date: days[1] } },
       { id: 'obsolete', status: 'cancelled' },
     ] });
@@ -66,9 +72,11 @@ test('reads every event page, filters cancellations, and uses a 23-hour local da
   assert.equal(timed.canDelete, true);
   assert.equal(timed.canComplete, false);
   assert.equal(timed.completed, false);
+  assert.deepEqual(timed.details, { location: 'Room A', notes: '<p>Meeting notes</p>', links: [meet, backup] });
   assert.equal(timed.description, undefined);
   assert.equal(timed.conferenceData, undefined);
   assert.equal(holiday.allDay, true);
+  assert.equal(holiday.details, undefined);
   assert.equal(holiday.start, days[0]);
   assert.equal(holiday.end, days[1]);
   assert.deepEqual(rest, []);
@@ -100,7 +108,7 @@ test('enforces calendar, organizer, guest, privacy and event-type permissions', 
   const rows = [
     { id: 'own' }, { id: 'guest', organizer: {}, attendees: [{ self: true }] },
     { id: 'guest-can-edit', organizer: { self: false }, attendees: [{ self: true }], guestsCanModify: true },
-    { id: 'secret', visibility: 'private' }, { id: 'lock', locked: true }, { id: 'special', eventType: 'fromGmail' },
+    { id: 'secret', visibility: 'private', description: 'Private notes' }, { id: 'lock', locked: true }, { id: 'special', eventType: 'fromGmail' },
     { id: 'master', recurrence: ['RRULE:FREQ=DAILY'] }, { id: 'weak-tag', etag: '*' },
     { id: 'missing-owner', organizer: undefined },
   ].map(entry => ({ ...event, ...entry }));
@@ -109,6 +117,7 @@ test('enforces calendar, organizer, guest, privacy and event-type permissions', 
   assert.deepEqual(items.filter(item => item.canEdit).map(item => item.id), ['own', 'guest-can-edit']);
   assert.deepEqual(items.filter(item => item.canDelete).map(item => item.id), ['own']);
   assert.ok(items.find(item => item.id === 'guest-can-edit').hasAttendees);
+  assert.equal(items.find(item => item.id === 'secret').details, undefined);
   for (const item of items.filter(row => !row.canEdit)) {
     await assert.rejects(google.update(source, item, { ...item, title: 'Changed' }), { code: 'READ_ONLY' });
   }
@@ -149,6 +158,7 @@ test('patches only edited fields on the reviewed instance, sends guest updates a
   assert.equal(calls.length, 1);
   const confirmed = await google.update(source, original, { ...edit, notify: true, occurrence: true });
   assert.equal(confirmed.version, '"v2"');
+  assert.deepEqual(confirmed.details, { location: 'Room A', notes: 'Keep' });
   assert.equal(stored.description, 'Keep');
   assert.equal(stored.conferenceData.conferenceId, 'keep');
   assert.equal(stored.end.timeZone, event.end.timeZone);

@@ -451,7 +451,7 @@ function goTo(date, mode = view, scrollToWorkday = false) {
   month = monthStart(date);
   showRange(previous);
 }
-function navigate(direction) { goTo(addDays(selectedDate, direction * range().days.length)); }
+function navigate(direction, days = range().days.length) { goTo(addDays(selectedDate, direction * days)); }
 function goToday() { goTo(localDate(), view, true); }
 
 function setSidebarCollapsed(collapsed) {
@@ -483,8 +483,12 @@ $('#manage-calendars').addEventListener('click', panels.settings);
 $('#hidden-items').addEventListener('click', panels.hiddenItems);
 $('#refresh').addEventListener('click', refreshCalendars);
 $('#today').addEventListener('click', goToday);
-$('#prev').addEventListener('click', () => navigate(-1));
-$('#next').addEventListener('click', () => navigate(1));
+for (const [selector, direction] of [['#prev', -1], ['#next', 1]]) {
+  $(selector).addEventListener('click', () => {
+    const days = view === 'next' ? 1 : range().days.length;
+    navigate(direction, days);
+  });
+}
 $('#month-prev').addEventListener('click', () => { month = monthStart(month, -1); renderMini(); });
 $('#month-next').addEventListener('click', () => { month = monthStart(month, 1); renderMini(); });
 document.querySelectorAll('[data-view]').forEach(node => node.addEventListener('click', () => goTo(selectedDate, node.dataset.view)));

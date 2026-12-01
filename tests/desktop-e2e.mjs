@@ -108,6 +108,11 @@ async function onboard(page) {
 async function navigate(page) {
   const day = provider.day;
   const monday = shift(day, -((new Date(day + 'T12:00:00Z').getUTCDay() + 6) % 7));
+  const columns = page.locator('.day-column');
+  async function clickArrow(id, start) {
+    await page.locator(id).click();
+    await until(async () => await columns.first().getAttribute('data-date') === start, 'The calendar did not start on ' + start);
+  }
   const release = Promise.withResolvers();
   let providerWaiting = false;
   provider.controls.beforeEventRead = () => { providerWaiting = true; return release.promise; };
@@ -119,17 +124,24 @@ async function navigate(page) {
     assert.deepEqual(await page.locator('.day-column').evaluateAll(nodes => nodes.map(n => n.dataset.date)), Array.from({ length: 7 }, (_, i) => shift(monday, i)));
     assert.equal(await meeting.getAttribute('data-date'), day);
     await driver.screenshot(page, 'full-week');
+    await clickArrow('#next', shift(monday, 7));
+    await clickArrow('#prev', monday);
     await page.getByRole('button', { name: 'Next 3 Days', exact: true }).click();
     const count = page.getByLabel('Number of days');
     await count.fill('1');
     await page.getByRole('button', { name: 'Next 1 Day', exact: true }).waitFor();
+    for (const days of [3, 5, 6]) {
+      await count.fill(String(days));
+      await clickArrow('#next', shift(day, 1));
+      assert.equal(await columns.count(), days);
+      await clickArrow('#prev', day);
+    }
     await count.fill('14'); await count.press('Enter'); await count.press('Tab');
     await page.getByRole('button', { name: 'Next 14 Days', exact: true }).waitFor();
     await until(async () => await page.locator('.day-column').count() === 14, 'The rolling view did not show the selected days.');
     assert.equal(await meeting.getAttribute('data-date'), day);
     assert.equal(await page.locator('#timeline').getAttribute('aria-busy'), 'true');
-    await page.locator('#next').click();
-    await page.locator('.day-column[data-date="' + shift(day, 14) + '"]').waitFor();
+    await clickArrow('#next', shift(day, 1));
     assert.match(await page.locator('#range-summary').textContent(), /Checking for items…/);
     assert.equal(await meeting.count(), 0);
   } finally {
@@ -150,8 +162,7 @@ async function navigate(page) {
   await page.mouse.wheel(280, 0);
   await until(async () => (await view.evaluate(node => node.scrollLeft)) > 50, 'Horizontal scroll did not move the date columns.');
   await driver.screenshot(page, 'rolling-view-scrolled');
-  await page.locator('#next').click();
-  await until(async () => await page.locator('.day-column').first().getAttribute('data-date') !== day, 'Next range did not advance.');
+  await clickArrow('#next', shift(day, 1));
   await page.locator('#today').click();
   await page.locator('[data-view="day"]').click();
   await refresh(page);

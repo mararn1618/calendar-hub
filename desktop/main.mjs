@@ -122,7 +122,7 @@ if (!app.requestSingleInstanceLock()) {
       nextFullCheck = Date.now();
       refreshNotifications();
     }
-    for (const action of ['state', 'setAppearance', 'connect', 'renameConnection', 'macAccountCalendars', 'macGoogleCalendars', 'openInternetAccounts',
+    for (const action of ['state', 'refreshCalendar', 'setAppearance', 'connect', 'renameConnection', 'macAccountCalendars', 'macGoogleCalendars', 'openInternetAccounts',
       'openCalendarPrivacy', 'openEventLink', 'requestCalendarAccess', 'disconnect', 'setSource',
       'configureTickTick', 'setTickTickCalendarVisible', 'setTickTickSyncInterval', 'setCalendarColor', 'setCalendarNotifications', 'save', 'complete', 'remove', 'hide', 'restore', 'acknowledge']) {
       ipcMain.handle('calendar:' + action, async (event, input) => {

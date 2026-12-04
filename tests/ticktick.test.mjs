@@ -291,6 +291,30 @@ test('a single dated read keeps every returned task from a large list selection'
     rows.filter(task => task.projectId === source.id).map(task => task.id))
 })
 
+test('shows TickTick descriptions in task snapshots and retains them offline after restart', async () => {
+  const tasks = [original, { ...original, id: 'plain', desc: null, content: 'Remember the bag' },
+    { ...original, id: 'same', desc: ' Grocery list ', content: 'Grocery list' },
+    { ...original, id: 'empty', desc: ' ', content: null }]
+  const { client, calls } = api(({ path, body }) => {
+    if (path === '/project') return response([source])
+    assert.equal(path, '/task/undone')
+    return response(body.projectIds.includes(source.id) ? tasks : [])
+  })
+  const profile = { data: { connections: [], sources: [], cache: {}, hidden: [], journal: [] },
+    open: () => ({}), seal: () => null, save() {} }
+  const providers = { authorize: async () => ({}), identity: () => 'personal', client: () => client }
+  const service = new CalendarService(profile, providers)
+  await service.run('connect', { provider: 'ticktick' })
+  const { items } = await service.run('state', day)
+  assert.deepEqual(items.map(item => [item.id, item.details?.notes]), [
+    ['task1', 'Market list\n\nSix apples'], ['plain', 'Remember the bag'], ['same', 'Grocery list'], ['empty', undefined],
+  ])
+  const readCount = calls.length
+  const restarted = new CalendarService({ ...profile, data: JSON.parse(JSON.stringify(profile.data)) }, providers)
+  assert.deepEqual((await restarted.run('state', { ...day, cachedOnly: true })).items, items)
+  assert.equal(calls.length, readCount)
+})
+
 test('a cold mixed query verifies one task inside Inbox before accepting its private ID', async () => {
   const first = { ...original, projectId: 'private-inbox' }
   const second = { ...first, id: 'other-task' }

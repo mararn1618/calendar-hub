@@ -109,9 +109,12 @@ export class CalendarService {
     this.tickTickCalendars = new Map();
     this.activeWriteIds = new Set();
     this.queuedRefreshes = new Set();
+    this.calendarRefreshes = new Map();
+    this.accountRefreshes = new Map();
     this.snapshotId = 0;
     this.notifications = new CalendarNotifications(this, providers.notificationCenter);
     this.queue = Promise.resolve();
+    this.pendingMutation = this.queue;
     let migrated = false;
     for (const connection of this.data.connections.filter(entry => entry.provider === 'ticktick')) {
       if (!connection.ticktick) {
@@ -128,6 +131,7 @@ export class CalendarService {
     if (operation === 'hide' || operation === 'restore') return Promise.resolve().then(() => this[operation](input));
     if (operation === 'macAccountCalendars') return this.macAccountCalendars(input);
     if (operation === 'macGoogleCalendars') return this.macAccountCalendars({ provider: 'google' }, true);
+    if (operation === 'refreshCalendar') return this.runCalendarRefresh(input);
     if (operation === 'state') {
       const { start, end } = input;
       if (input.cachedOnly === true) return this.state(input);
@@ -137,14 +141,16 @@ export class CalendarService {
       const macOnly = input.macOnly === true;
       const tickTickOnly = input.tickTickOnly === true;
       const forceRefresh = input.forceRefresh ?? (!preferencesOnly && !tickTickOnly);
+      const requestSync = input.forceRefresh === true;
       const pending = this.pendingState;
       if (pending && pending.start === start && pending.end === end && pending.zone === zone &&
           pending.preferencesOnly === preferencesOnly && pending.refreshNotifications === refreshNotifications &&
-          pending.macOnly === macOnly && pending.tickTickOnly === tickTickOnly && pending.forceRefresh === forceRefresh) {
+          pending.macOnly === macOnly && pending.tickTickOnly === tickTickOnly && pending.forceRefresh === forceRefresh &&
+          pending.requestSync === requestSync) {
         return pending.result;
       }
       const result = this.enqueueRefresh(writtenItems => this.state(input, writtenItems));
-      this.pendingState = { start, end, zone, preferencesOnly, refreshNotifications, macOnly, tickTickOnly, forceRefresh, result };
+      this.pendingState = { start, end, zone, preferencesOnly, refreshNotifications, macOnly, tickTickOnly, forceRefresh, requestSync, result };
       const clear = () => { if (this.pendingState?.result === result) this.pendingState = null; };
       result.then(clear, clear);
       return result;
@@ -155,18 +161,46 @@ export class CalendarService {
   }
 
   enqueueRefresh(work) {
-    const writtenItems = new Map();
-    this.queuedRefreshes.add(writtenItems);
-    return this.enqueue(async () => {
-      try { return await work(writtenItems); }
-      finally { this.queuedRefreshes.delete(writtenItems); }
-    });
+    return this.trackRefresh(writtenItems => this.enqueue(() => work(writtenItems), { refresh: true }));
   }
 
-  enqueue(work) {
+  trackRefresh(work) {
+    const writtenItems = new Map();
+    this.queuedRefreshes.add(writtenItems);
+    return work(writtenItems).finally(() => this.queuedRefreshes.delete(writtenItems));
+  }
+
+  enqueue(work, { refresh = false } = {}) {
     this.pendingState = null;
-    const result = this.queue.then(work);
+    const active = refresh ? [] : [...this.calendarRefreshes.values()];
+    const result = this.queue.then(async () => {
+      if (active.length) await Promise.allSettled(active);
+      return work();
+    });
     this.queue = result.catch(() => {});
+    if (!refresh) this.pendingMutation = this.queue;
+    return result;
+  }
+
+  runCalendarRefresh(input) {
+    const id = JSON.stringify([input.calendarId, input.start, input.end, currentTimeZone()]);
+    const pending = this.calendarRefreshes.get(id);
+    if (pending) return pending;
+    const result = this.trackRefresh(writtenItems => this.pendingMutation.then(() => this.refreshCalendar(input, writtenItems)));
+    this.calendarRefreshes.set(id, result);
+    const clear = () => this.calendarRefreshes.delete(id);
+    result.then(clear, clear);
+    return result;
+  }
+
+  withAccountRefresh(connections, work) {
+    const ids = connections.map(connection => connection.id);
+    const result = Promise.all(ids.map(id => this.accountRefreshes.get(id))).then(work);
+    const settled = result.catch(() => {});
+    for (const id of ids) this.accountRefreshes.set(id, settled);
+    settled.then(() => {
+      for (const id of ids) if (this.accountRefreshes.get(id) === settled) this.accountRefreshes.delete(id);
+    });
     return result;
   }
 
@@ -652,14 +686,15 @@ export class CalendarService {
     }
   }
 
-  async discoverSources(connection, force = false, automatic = true) {
+  async discoverSources(connection, { force = false, automatic = true, requestSync = false } = {}) {
     const blocked = tickTickCooldown(connection.tickTickRateLimit);
     if (blocked) throw blocked;
     const tickTick = connection.provider === 'ticktick';
     if (tickTick && !force && (!automatic || recentlyChecked(connection.tickTickSourcesCheckedAt, inventoryFreshness))) return;
     try {
       const client = this.client(connection);
-      this.updateSources(connection, await client.sources());
+      const sources = requestSync && usesMacCalendars(connection) ? await client.sources({ requestSync: true }) : await client.sources();
+      this.updateSources(connection, sources);
       if (tickTick) connection.tickTickSourcesCheckedAt = Date.now();
       return client;
     } catch (error) {
@@ -680,14 +715,14 @@ export class CalendarService {
     return this.client(connection);
   }
 
-  async refreshConnection(connection, range, preferencesOnly, forceRefresh) {
+  async refreshConnection(connection, range, { preferencesOnly, forceRefresh, requestSync }) {
     let client;
     let failure;
     if (range.tickTickOnly && !this.connectionSources(connection.id).some(source => source.selected && this.syncMinutes(source.calendarId) > 0)) return;
     if (!preferencesOnly) {
       try {
         const automatic = this.connectionSources(connection.id).some(source => source.selected && this.syncMinutes(source.calendarId) > 0);
-        client = await this.discoverSources(connection, forceRefresh, automatic);
+        client = await this.discoverSources(connection, { force: forceRefresh, automatic, requestSync });
         range.discoveryErrors.delete(connection.id);
       } catch (error) {
         failure = error;
@@ -783,7 +818,8 @@ export class CalendarService {
       const blocked = tickTickCooldown(connection.tickTickRateLimit);
       if (blocked || failure?.status === 429) throw blocked ?? failure;
       if (!client) throw failure ?? new Error('Reconnect this account to refresh.');
-      const fetched = await client.items(source.remote, start, end);
+      const fetched = range.requestSync && usesMacCalendars(connection)
+        ? await client.items(source.remote, start, end, { requestSync: true }) : await client.items(source.remote, start, end);
       return currentHealth(source, connection, this.storeFetchedItems(source, connection, fetched, range).checkedAt);
     } catch (error) {
       const reason = this.requestError(connection, error);
@@ -867,22 +903,56 @@ export class CalendarService {
     return result;
   }
 
+  async refreshCalendar({ calendarId, start, end }, writtenItems) {
+    validateRange(start, end);
+    const calendar = this.displayCalendars().find(row => row.id === calendarId);
+    if (!calendar) throw new Error('Choose an available calendar.');
+    const account = this.connection(calendar.connectionId);
+    const result = await this.withAccountRefresh([account], async () => {
+      const connection = this.connection(calendar.connectionId);
+      const zone = currentTimeZone();
+      const range = { start, end, zone, writtenItems };
+      const sources = this.connectionSources(connection.id).filter(source => source.id === calendarId || source.calendarId === calendarId);
+      if (!sources.length) throw new Error('This calendar has no available lists or events to refresh.');
+      const jobs = sources.map(source => ({ ...range, source }));
+      let client, failure;
+      try { client = this.clientForReads(connection, jobs, true); }
+      catch (error) { failure = error; }
+      const checks = connection.provider === 'ticktick'
+        ? [...(await this.refreshTickTickRanges(connection, client, jobs, { forceRefresh: true, preload: false, writtenItems, failure })).values()]
+        : [await this.refreshSource(sources[0], connection, client, { ...range, requestSync: true }, failure)];
+      const visible = this.lastRange;
+      if (visible?.start === start && visible.end === end && visible.zone === zone) {
+        for (const health of checks) visible.checks.set(health.sourceId, { health, at: Date.now() });
+      }
+      this.profile.save();
+      return { state: this.cachedState(start, end), checks };
+    });
+    if (this.data.notificationPreferences?.[calendarId]?.enabled) {
+      void this.enqueueRefresh(() => this.notifications.refresh({ read: 'none' })).catch(() => {});
+    }
+    return result;
+  }
+
   async state({ start, end, cachedOnly = false, preferencesOnly = false, refreshNotifications = false, macOnly = false,
-    tickTickOnly = false, forceRefresh = !preferencesOnly && !tickTickOnly }, writtenItems) {
+    tickTickOnly = false, forceRefresh }, writtenItems) {
     validateRange(start, end);
     if (cachedOnly === true) return this.cachedState(start, end);
     const legacy = this.data.connections.find(legacyMacGoogle);
     if (legacy && !preferencesOnly && !tickTickOnly) {
-      try {
-        const inventory = await this.providers.macAccountCalendars('google', { requestAccess: false });
-        const changed = splitMacGoogleConnection(this.profile, this.providers, legacy, inventory);
-        if (changed) {
-          for (const id of changed) this.clients.delete(id);
-          this.lastRange = null;
+      const accounts = this.data.connections.filter(connection => connection.route === 'mac' && connection.provider === 'google');
+      await this.withAccountRefresh(accounts, async () => {
+        try {
+          const inventory = await this.providers.macAccountCalendars('google', { requestAccess: false });
+          const changed = splitMacGoogleConnection(this.profile, this.providers, legacy, inventory);
+          if (changed) {
+            for (const id of changed) this.clients.delete(id);
+            this.lastRange = null;
+          }
+        } catch {
+          // The saved connection remains usable while account discovery or the keychain is unavailable.
         }
-      } catch {
-        // The saved connection remains usable while account discovery or the keychain is unavailable.
-      }
+      });
     }
     const zone = currentTimeZone();
     if (this.lastRange?.start !== start || this.lastRange.end !== end || this.lastRange.zone !== zone) {
@@ -892,11 +962,13 @@ export class CalendarService {
     const tickTickReads = tickTickReadCycle();
     const connections = tickTickOnly ? this.data.connections.filter(connection => connection.provider === 'ticktick') :
       macOnly ? this.data.connections.filter(usesMacCalendars) : this.data.connections;
-    await Promise.all(connections.map(connection => this.refreshConnection(connection, { ...range, writtenItems, tickTickReads, tickTickOnly },
-      preferencesOnly === true, forceRefresh === true)));
+    const force = forceRefresh ?? (!preferencesOnly && !tickTickOnly);
+    await Promise.all(connections.map(connection => this.withAccountRefresh([connection], () => this.refreshConnection(connection,
+      { ...range, writtenItems, tickTickReads, tickTickOnly },
+      { preferencesOnly: preferencesOnly === true, forceRefresh: force === true, requestSync: forceRefresh === true }))));
     await this.notifications.refresh({ read: refreshNotifications ? 'all' : preferencesOnly ? 'none' : 'changed',
       checkedRange: preferencesOnly ? undefined : { start, end, health: this.cachedHealth(start, end, zone) }, writtenItems, macOnly,
-      tickTickReads, tickTickOnly, forceRefresh: refreshNotifications && forceRefresh });
+      tickTickReads, tickTickOnly, forceRefresh: refreshNotifications && force });
     this.profile.save();
     range.visible = new Set(this.data.sources.filter(source => source.selected).map(source => source.id));
     return this.cachedState(start, end);

@@ -183,9 +183,12 @@ function normalize(source, task, zone) {
   const completed = task.status === 2
   const canEdit = source.writable && !recurring && (task.status ?? 0) === 0
   const fields = Object.keys(pick(task, [...TASK_FIELDS, 'timeZone', 'etag', 'modifiedTime']))
+  const notes = [...new Set([task.desc, task.content]
+    .map(value => typeof value === 'string' ? value.trim() : '').filter(Boolean))].join('\n\n')
   return {
     id: task.id, title: task.title, ...dates, completed, recurring,
     canEdit, canComplete: canEdit, canDelete: false, hasAttendees: false,
+    ...(notes && { details: { notes } }),
     version: version(task, dates, fields),
     _ticktick: { projectId, fields },
   }

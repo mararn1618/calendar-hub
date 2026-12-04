@@ -131,6 +131,11 @@ test('due lists share a read while slower, Manual, hidden and unrelated calendar
   await w.state({ ...future, forceRefresh: true });
   assert.deepEqual(w.calls.filter(row => row.name === 'Personal').map(row => row.kind), ['directory', 'tasks']);
   assert.deepEqual(w.calls.find(row => row.kind === 'tasks').ids, ['Home', 'Manual']);
+  w.rows.set('Personal/Manual', [allDay('updated manually', days.start, days.end)]);
+  w.calls.length = 0;
+  const manual = await w.run('refreshCalendar', { ...days, calendarId: calendars.Manual });
+  assert.deepEqual(manual.state.items.map(row => row.id), ['updated manually']);
+  assert.deepEqual(w.calls, [{ name: 'Personal', kind: 'tasks', ids: ['Manual'], ...days }]);
   await assert.rejects(w.setInterval(calendars.Work, 3), /supported/);
   await assert.rejects(w.setInterval('unknown', 1), /available TickTick/);
 });
@@ -275,7 +280,8 @@ test('a bulk refresh queued during a write preserves the confirmed item and refr
   const id = await w.connect('Tasks', ['One', 'Two']);
   w.rows.set('Tasks/One', [allDay('target', days.start, days.end)]);
   w.rows.set('Tasks/Two', [allDay('old', days.start, days.end)]);
-  const [original] = (await w.state()).items;
+  const initial = await w.state();
+  const [original] = initial.items;
   const started = Promise.withResolvers(), finish = Promise.withResolvers();
   w.service.clients.get(id).client.update = async (_source, item, draft) => {
     started.resolve();
@@ -285,10 +291,13 @@ test('a bulk refresh queued during a write preserves the confirmed item and refr
   const saving = w.run('save', { ...original, title: 'Updated' });
   await started.promise;
   w.rows.set('Tasks/Two', [allDay('new', days.start, days.end)]);
+  const scoped = w.run('refreshCalendar', { ...days, calendarId: initial.ticktickCalendars[0].id });
   const reading = w.state({ forceRefresh: true });
   finish.resolve();
   await saving;
-  assert.deepEqual((await reading).items.map(row => [row.id, row.version]), [['target', 'confirmed'], ['new', '1']]);
+  for (const snapshot of [(await scoped).state, await reading]) {
+    assert.deepEqual(snapshot.items.map(row => [row.id, row.version]), [['target', 'confirmed'], ['new', '1']]);
+  }
 });
 
 test('a muted Manual list drops a moved task when its new list is read, without touching another account', async t => {
@@ -381,6 +390,8 @@ test('a 429 blocks foreground, reminders, writes and reconnect for its account a
   assert.equal((await w.state({ cachedOnly: true })).health.find(row => row.connectionId === a).retryAt, retryAt);
   await w.state();
   await w.state({ forceRefresh: true, refreshNotifications: true });
+  const limited = await w.run('refreshCalendar', { ...days, calendarId: id });
+  assert(limited.checks.every(check => check.status === 429 && check.retryAt === retryAt));
   await w.run('refreshNotifications');
   await assert.rejects(w.run('connect', { provider: 'ticktick', name: 'First', connectionId: a }), { code: 'RATE_LIMITED' });
   await assert.rejects(w.run('save', item), { code: 'RATE_LIMITED' });

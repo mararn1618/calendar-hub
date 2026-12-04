@@ -26,6 +26,7 @@ let toastTimer;
 let recheckOnReturn;
 let requestingMacAccess = false;
 const pendingSchedules = new Map();
+const refreshingCalendars = new Set();
 const scheduleKey = (sourceId, id) => JSON.stringify([sourceId, id]);
 let scrollToWorkdayOnRender = false;
 const viewport = $('#timeline');
@@ -101,7 +102,15 @@ function renderSources() {
   const groups = [];
   function calendarRow(calendar, checkbox) {
     const row = element('div', 'sidebar-calendar-row');
-    row.append(checkbox, panels.colorButton(calendar), panels.notificationBell(calendar));
+    const refresh = iconButton('Refresh ' + calendar.name, 'refresh', () => void refreshCalendar(calendar));
+    const busy = refreshingCalendars.has(calendar.id);
+    refresh.id = 'refresh-calendar-' + encodeURIComponent(calendar.id);
+    refresh.classList.add('calendar-refresh');
+    refresh.classList.toggle('refreshing', busy);
+    refresh.setAttribute('aria-busy', String(busy));
+    if (busy) refresh.setAttribute('aria-disabled', 'true');
+    refresh.disabled = calendar.sourceIds?.length === 0;
+    row.append(checkbox, panels.colorButton(calendar), panels.notificationBell(calendar), refresh);
     return row;
   }
   for (const [provider, accounts] of Map.groupBy(data.connections, row => row.provider)) {
@@ -314,6 +323,26 @@ function refreshCalendars() {
 }
 function refreshMacCalendars() {
   return refresh({ macOnly: true, refreshNotifications: true });
+}
+async function refreshCalendar(calendar) {
+  if (refreshingCalendars.has(calendar.id)) return;
+  const { start, end } = range();
+  const key = rangeKey({ start, end });
+  refreshingCalendars.add(calendar.id);
+  renderSources();
+  try {
+    const result = await calendarAction('refreshCalendar', { calendarId: calendar.id, start, end });
+    if (key === rangeKey(range())) showModel(result.state, key);
+    else await showSavedState();
+    const failure = result.checks.find(check => check.state !== 'current');
+    toast(failure ? 'Could not refresh “' + calendar.name + '”. ' + failure.message : 'Refreshed ' + calendar.name);
+  } catch (error) {
+    report(errorText(error));
+  } finally {
+    refreshingCalendars.delete(calendar.id);
+    renderSources();
+    renderStatus();
+  }
 }
 function scheduleTickTickRefresh() {
   clearTimeout(tickTickTimer);

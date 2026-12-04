@@ -79,15 +79,15 @@ export function createMacCalendar({ executable, provider, accountId, googleCalen
       if (google && mode === 'mac') return call([action, 'google'], undefined, {});
       return accountCalendars(await call([action, mode], undefined, account));
     },
-    async sources() {
+    async sources({ requestSync = false } = {}) {
       if (mode === 'exchange' && !accountId) return [];
-      const calendars = accountCalendars(await call(['sources', mode]));
+      const calendars = accountCalendars(await call(['sources', mode], undefined, requestSync ? { ...scope, requestSync } : scope));
       return selected ? calendars.filter(row => selected.has(row.id)) : calendars;
     },
-    items(source, start, end) {
+    items(source, start, end, { requestSync = false } = {}) {
       checkSource(source);
-      return call(['items', mode, source.id, start, end]).then(rows => mode === 'google' ? rows :
-        rows.map(row => ({ ...row, canEdit: false, canDelete: false, canComplete: false })));
+      return call(['items', mode, source.id, start, end], undefined, requestSync ? { ...scope, requestSync } : scope)
+        .then(rows => mode === 'google' ? rows : rows.map(row => ({ ...row, canEdit: false, canDelete: false, canComplete: false })));
     },
     create: (source, draft) => write('create', source, null, draft),
     update: (source, original, draft) => write('update', source, original, draft, draft),

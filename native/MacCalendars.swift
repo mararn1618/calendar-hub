@@ -9,6 +9,7 @@ enum Route: String { case mac, google, exchange }
 struct CalendarScope: Decodable {
     let accountId: String?
     let googleCalendarIds: Set<String>?
+    var requestSync: Bool?
 
     func includes(_ route: Route, sourceType: EKSourceType?, calendarType: EKCalendarType,
                   account: String?, calendar: String) -> Bool {
@@ -289,6 +290,22 @@ struct MacCalendars {
         throw CalendarFailure.permission
     }
 
+    static func refreshSources(_ store: EKEventStore) async {
+        let (changes, updates) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let center = NotificationCenter.default
+        let observer = center.addObserver(forName: .EKEventStoreChanged, object: store, queue: nil) { _ in
+            updates.yield(())
+        }
+        defer { center.removeObserver(observer); updates.finish() }
+        store.refreshSourcesIfNecessary()
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { for await _ in changes { break } }
+            group.addTask { try? await Task.sleep(for: .seconds(2)) }
+            await group.next()
+            group.cancelAll()
+        }
+    }
+
     static func run(_ args: [String]) async throws -> Any {
         guard let action = args.first else { throw CalendarFailure.invalid }
         let oldRead = args == ["sources"] || (action == "items" && args.count == 4)
@@ -320,11 +337,18 @@ struct MacCalendars {
             guard try await store.requestFullAccessToEvents() else { throw CalendarFailure.permission }
         }
         let native = NativeCalendars(store: store, route: route, scope: scope)
-        if accountInventory || action == "sources" { return native.sources() }
-        let calendar = try native.calendar(parts[2])
+        if accountInventory || action == "sources" {
+            if action == "sources" && scope.requestSync == true { await refreshSources(store) }
+            return native.sources()
+        }
+        var calendar = try native.calendar(parts[2])
         if action == "items" {
             let from = try native.dates.date(parts[3], allDay: true), until = try native.dates.date(parts[4], allDay: true)
             guard from < until else { throw CalendarFailure.invalid }
+            if scope.requestSync == true {
+                await refreshSources(store)
+                calendar = try native.calendar(parts[2])
+            }
             return try native.events(calendar, from: from, until: until).map(native.row)
         }
         let data = FileHandle.standardInput.readDataToEndOfFile()

@@ -645,6 +645,90 @@ test('saved overlapping dates are readable during a slow refresh after restartin
   assert.equal(reads, 1);
 });
 
+test('refreshes one calendar while a different account is still loading', async () => {
+  const { service, registry, profile, dates } = workspace();
+  const calendars = [{ id: 'dinner', name: 'Dinner', writable: true }, { id: 'other', name: 'Other', writable: true }];
+  const calls = [];
+  const homeRead = Promise.withResolvers();
+  let readingAll = false;
+  let version = 'old';
+  const google = {
+    sources: async () => { calls.push('discover'); return calendars; },
+    items: async source => {
+      calls.push(source.id);
+      if (source.id !== 'dinner') {
+        if (readingAll) homeRead.resolve();
+        return [];
+      }
+      if (version === 'offline') throw new Error('Calendar offline');
+      return [{ id: 'appointment', title: 'Dinner', version, allDay: false,
+        start: new Date(dates.start + (version === 'old' ? 'T18:00' : 'T19:30')).toISOString(),
+        end: new Date(dates.start + 'T21:00').toISOString() }];
+    },
+  };
+  const other = { sources: async () => [calendars[1]], items: async () => [] };
+  registry.authorize = async ({ name }) => ({ name });
+  registry.identity = (_provider, secret) => secret.name;
+  registry.client = (_provider, secret) => secret.name === 'Home' ? google : other;
+  await service.run('connect', { provider: 'google', name: 'Home' });
+  await service.run('connect', { provider: 'google', name: 'Team' });
+  for (const source of profile.data.sources) await service.run('setSource', { sourceId: source.id, selected: true });
+  const initial = await service.run('state', dates);
+  const { sourceId: calendarId } = initial.items.find(item => item.id === 'appointment');
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  other.items = async () => { started.resolve(); await release.promise; return []; };
+  readingAll = true;
+  const full = service.run('state', dates);
+  await Promise.all([started.promise, homeRead.promise]);
+  calls.length = 0;
+  version = 'moved';
+  const input = { ...dates, calendarId };
+  const refreshing = service.run('refreshCalendar', input);
+  try {
+    const updated = await Promise.race([refreshing, new Promise(resolve => setImmediate(resolve))]);
+    assert(updated, 'The calendar refresh waited for another account.');
+    assert.equal(updated.state.items.find(item => item.id === 'appointment').version, 'moved');
+    assert.equal(updated.checks[0].state, 'current');
+    assert.deepEqual(calls, ['dinner']);
+    version = 'offline';
+    const retry = service.run('refreshCalendar', input);
+    assert.equal(service.run('refreshCalendar', input), retry);
+    const stale = await retry;
+    assert.equal(stale.state.items.find(item => item.id === 'appointment').version, 'moved');
+    assert.equal(stale.checks[0].state, 'stale');
+    assert.deepEqual(calls, ['dinner', 'dinner']);
+  } finally {
+    release.resolve();
+    await Promise.allSettled([refreshing, full]);
+  }
+  assert.equal((await full).items.find(item => item.id === 'appointment').version, 'moved');
+});
+
+test('manual refresh requests Apple Calendar sync before reading the selected calendar', async () => {
+  const { service, registry, remote, dates } = workspace();
+  registry.authorize = async () => ({ route: 'mac', accountId: 'home', googleCalendarIds: ['copy'] });
+  const discover = remote.sources, read = remote.items;
+  const syncs = [];
+  let version = 'old';
+  remote.sources = async options => {
+    if (options?.requestSync) { syncs.push('account'); version = 'account'; }
+    return discover();
+  };
+  remote.items = async (source, start, end, options) => {
+    if (options?.requestSync) { syncs.push(source.id); version = 'calendar'; }
+    return (await read(source, start, end)).map(item => ({ ...item, version }));
+  };
+  await service.run('connect', { provider: 'google', route: 'mac' });
+  const passive = await service.run('state', { ...dates, forceRefresh: false });
+  assert.equal(passive.items[0].version, 'old');
+  assert.deepEqual(syncs, []);
+  const manual = await service.run('state', { ...dates, forceRefresh: true });
+  assert.equal(manual.items[0].version, 'account');
+  const scoped = await service.run('refreshCalendar', { ...dates, calendarId: manual.sources[0].id });
+  assert.equal(scoped.state.items[0].version, 'calendar');
+  assert.deepEqual(syncs, ['account', 'copy']);
+});
+
 test('cached views keep shared event IDs separate after hiding, deleting and selecting calendars', async () => {
   const { service, profile, registry, remote, dates } = workspace();
   registry.authorize = async ({ name }) => ({ name });

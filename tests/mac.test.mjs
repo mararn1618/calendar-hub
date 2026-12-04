@@ -65,6 +65,22 @@ test('native account inventory uses existing permission without asking for acces
   assert.deepEqual(calls, [['accounts', 'google'], ['accounts', 'google'], ['accounts', 'exchange']]);
 });
 
+test('manual Mac calendar reads request a native sync without changing the selected account or calendars', async () => {
+  const bridge = fixture();
+  const client = createMacCalendar({ ...bridge, provider: 'google', accountId: 'home', googleCalendarIds: ['personal'] });
+  const calendar = { ...calendars[0], accountId: 'home' };
+  const from = '2026-11-20', until = '2026-11-21';
+  await client.sources({ requestSync: true });
+  await client.items(calendar, from, until, { requestSync: true });
+  await client.items(calendar, from, until);
+  const scope = { accountId: 'home', googleCalendarIds: ['personal'] };
+  assert.deepEqual(bridge.calls.map(({ args }) => [args.slice(0, -1), JSON.parse(args.at(-1))]), [
+    [['sources', 'google'], { ...scope, requestSync: true }],
+    [['items', 'google', 'personal', from, until], { ...scope, requestSync: true }],
+    [['items', 'google', 'personal', from, until], scope],
+  ]);
+});
+
 test('native Google edits send the selected calendar, version, original occurrence time and guest review', async () => {
   const bridge = fixture();
   const google = createMacCalendar({ ...bridge, googleCalendarIds: ['personal'] });

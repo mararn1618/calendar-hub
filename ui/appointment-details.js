@@ -66,9 +66,9 @@ function field(label, content) {
   return section;
 }
 
-function noteField(notes, makeLink) {
+function noteField(label, notes, makeLink, plainText) {
   const content = element('div', 'appointment-text');
-  const html = noteMarkup.test(notes);
+  const html = !plainText && noteMarkup.test(notes);
   if (html) {
     const template = element('template');
     template.innerHTML = notes;
@@ -80,21 +80,22 @@ function noteField(notes, makeLink) {
   const text = content.textContent.trim();
   if (!text) return;
   const lines = html ? content.querySelectorAll('br, li, p, div').length : text.split(/\r?\n/).length;
-  if (text.length <= 320 && lines <= 5) return field('Notes', content);
+  if (text.length <= 320 && lines <= 5) return field(label, content);
 
   const disclosure = element('details', 'appointment-notes');
   const summary = element('summary', '', 'Show more');
   disclosure.append(summary, content);
   disclosure.addEventListener('toggle', () => { summary.textContent = disclosure.open ? 'Show less' : 'Show more'; });
-  return field('Notes', disclosure);
+  return field(label, disclosure);
 }
 
-export function appointmentDetails({ location, notes, links = [] }, openLink) {
+export function itemDetails({ location, notes, links = [] }, openLink, { task = false } = {}) {
   const panel = element('section', 'appointment-details');
-  panel.setAttribute('aria-label', 'Appointment details');
+  panel.setAttribute('aria-label', task ? 'Task details' : 'Appointment details');
   const meetings = new Map();
   const otherLinks = new Map();
   function rememberMeeting(url) {
+    if (task) return false;
     const label = meetingLabel(url);
     if (!label) return false;
     if (!meetings.has(label)) meetings.set(label, url);
@@ -119,7 +120,7 @@ export function appointmentDetails({ location, notes, links = [] }, openLink) {
     for (const url of otherLinks.values()) content.append(externalLink(url, openLink));
     panel.append(field('Links', content));
   }
-  const note = notes && noteField(notes, makeLink);
+  const note = notes && noteField(task ? 'Description' : 'Notes', notes, makeLink, task);
   if (note) panel.append(note);
   if (meetings.size) {
     const actions = element('div', 'appointment-join-links');

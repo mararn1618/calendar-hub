@@ -170,7 +170,7 @@ export class CalendarNotifications {
         await Promise.all(accountsToRead.map(async connection => {
           try {
             const automatic = enabled.some(id => inCurrentMode(connection, id) && this.service.syncMinutes(id) > 0);
-            await this.service.discoverSources(connection, false, automatic);
+            await this.service.withAccountRefresh([connection], () => this.service.discoverSources(connection, { automatic }));
             this.failures.delete(connection.id);
           } catch (error) {
             discoveryFailures.set(connection.id, error);
@@ -231,7 +231,7 @@ export class CalendarNotifications {
       jobs.push({ source, start, end, zone, writtenItems });
     }
     if (!jobs.length) return;
-    await Promise.all(accounts.map(async connection => {
+    await Promise.all(accounts.map(connection => this.service.withAccountRefresh([connection], async () => {
       const remaining = jobs.filter(job => job.source.connectionId === connection.id);
       if (!remaining.length) return;
       let client;
@@ -256,7 +256,7 @@ export class CalendarNotifications {
       };
       const limit = connection.provider === 'ticktick' ? 4 : 1;
       await Promise.all(Array.from({ length: Math.min(limit, remaining.length) }, worker));
-    }));
+    })));
     this.service.profile.save();
   }
 
